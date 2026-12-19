@@ -24,7 +24,7 @@ function pickWeighted(pairs) {
 const SAVE_KEY = 'goldMiner.web.v1';
 const PLATFORM_H = 52;
 const BASE_TIME = 60;
-const SWING_SPEED = 1.35;      // rad/s
+const SWING_SPEED = 1.05;      // rad/s（放慢摆动，更好瞄准）
 const MAX_ANGLE = 1.18;        // 钩子最大摆角（相对垂直向下）
 const SWING_MIN_LEN = 46;
 const EXTEND_SPEED = 900;      // px/s
@@ -265,6 +265,10 @@ const elHour = $('#btnHour');
 const elNBomb = $('#nBomb');
 const elNHour = $('#nHour');
 
+// 奶蛙矿工形象（透明背景 PNG；加载失败时退回简笔奶蛙）
+const minerImg = (typeof Image !== 'undefined') ? new Image() : null;
+if (minerImg) minerImg.src = 'miner.png?v=3';
+
 /* ---------- 运行时状态 ---------- */
 let ui = 'menu';
 let prevPanel = 'menu';
@@ -287,7 +291,7 @@ let nextItemId = 1;
 let now = 0;
 let w = 0, h = 0, dpr = 1;
 const ORIGIN = { x: 0, y: 54 };
-let bgDots = [];
+let bgCanvas = null;          // 预渲染的矿洞背景
 let hudCache = {};
 let lastTs = 0;
 
@@ -316,20 +320,256 @@ function resizeCanvas() {
   canvas.height = Math.round(h * dpr);
   ORIGIN.x = w / 2;
   ORIGIN.y = 54;
-  makeBgDots();
+  buildBackground();
 }
-function makeBgDots() {
-  bgDots = [];
-  const n = Math.floor((w * h) / 4200);
-  const cols = ['rgba(255,255,255,0.035)', 'rgba(0,0,0,0.28)', 'rgba(140,100,60,0.13)', 'rgba(90,120,150,0.06)'];
-  for (let i = 0; i < n; i++) {
-    bgDots.push({
-      x: Math.random() * w,
-      y: PLATFORM_H + Math.random() * Math.max(1, h - PLATFORM_H),
-      s: rand(1.5, 4.5),
-      c: pick(cols),
-    });
+
+/* ---------- 矿洞背景（离屏预渲染，每帧只贴一张图） ---------- */
+function buildBackground() {
+  try {
+    bgCanvas = document.createElement('canvas');
+    bgCanvas.width = Math.round(w * dpr);
+    bgCanvas.height = Math.round(h * dpr);
+    const bc = bgCanvas.getContext('2d');
+    if (!bc) { bgCanvas = null; return; }
+    bc.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // 洞壁底色：顶部暖、底部深
+    const bg = bc.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#362619');
+    bg.addColorStop(0.45, '#221910');
+    bg.addColorStop(1, '#0b0806');
+    bc.fillStyle = bg;
+    bc.fillRect(0, 0, w, h);
+
+    // 矿灯透下来的暖光
+    const glow = bc.createRadialGradient(w / 2, ORIGIN.y, 10, w / 2, ORIGIN.y, Math.max(w, h) * 0.85);
+    glow.addColorStop(0, 'rgba(255, 176, 70, 0.13)');
+    glow.addColorStop(0.5, 'rgba(255, 150, 50, 0.045)');
+    glow.addColorStop(1, 'rgba(255, 150, 50, 0)');
+    bc.fillStyle = glow;
+    bc.fillRect(0, 0, w, h);
+
+    // 远处大块岩层的明暗起伏（低对比度，不干扰物品辨认）
+    for (let i = 0; i < 48; i++) {
+      const cx = rand(-30, w + 30);
+      const cy = rand(PLATFORM_H + 20, h + 30);
+      const rw = rand(40, 130), rh = rand(18, 62);
+      const pts = 7;
+      bc.beginPath();
+      for (let k = 0; k < pts; k++) {
+        const a = (k / pts) * TAU;
+        const rr = rand(0.65, 1.15);
+        const px = cx + Math.cos(a) * rw * rr;
+        const py = cy + Math.sin(a) * rh * rr;
+        if (k === 0) bc.moveTo(px, py); else bc.lineTo(px, py);
+      }
+      bc.closePath();
+      bc.fillStyle = pick(['rgba(255,220,170,0.028)', 'rgba(0,0,0,0.16)', 'rgba(120,80,50,0.10)', 'rgba(255,180,110,0.018)']);
+      bc.fill();
+    }
+
+    // 岩层分界线
+    for (let i = 0; i < 6; i++) {
+      const y0 = PLATFORM_H + 34 + i * ((h - PLATFORM_H) / 6) + rand(-10, 10);
+      const amp = rand(5, 12);
+      const phase = rand(0, TAU);
+      bc.beginPath();
+      for (let x = -10; x <= w + 10; x += 24) {
+        const y = y0 + Math.sin(x * 0.012 + phase) * amp + Math.sin(x * 0.031 + i) * amp * 0.35;
+        if (x === -10) bc.moveTo(x, y); else bc.lineTo(x, y);
+      }
+      bc.strokeStyle = i % 2 ? 'rgba(0,0,0,0.22)' : 'rgba(255,214,160,0.055)';
+      bc.lineWidth = rand(2, 5);
+      bc.stroke();
+    }
+
+    // 碎石颗粒
+    const grains = Math.floor((w * h) / 1400);
+    for (let i = 0; i < grains; i++) {
+      const gx = Math.random() * w;
+      const gy = PLATFORM_H + Math.random() * (h - PLATFORM_H);
+      const gs = rand(1, 3.2);
+      bc.fillStyle = pick(['rgba(255,235,200,0.05)', 'rgba(0,0,0,0.25)', 'rgba(150,105,62,0.14)', 'rgba(90,110,130,0.06)']);
+      bc.fillRect(gx, gy, gs, gs);
+    }
+
+    // 零星矿点（金色、青色微光）
+    for (let i = 0; i < Math.floor(w / 26); i++) {
+      const gx = rand(10, w - 10);
+      const gy = rand(PLATFORM_H + 40, h - 20);
+      bc.fillStyle = i % 4 === 0 ? 'rgba(110,214,240,0.35)' : 'rgba(255,205,90,0.32)';
+      bc.beginPath();
+      bc.arc(gx, gy, rand(0.8, 1.8), 0, TAU);
+      bc.fill();
+    }
+
+    // 木板平台 + 木质支护 + 吊灯 + 蛛网
+    drawPlatformBg(bc);
+    drawMineFrame(bc);
+    drawMineLampBg(bc, w * 0.24, PLATFORM_H + 2);
+    drawMineLampBg(bc, w * 0.76, PLATFORM_H + 2);
+    drawCobwebBg(bc, 22, PLATFORM_H + 14, 1, 1);
+    drawCobwebBg(bc, w - 22, PLATFORM_H + 14, -1, 1);
+
+    // 暗角
+    const vg = bc.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.35, w / 2, h * 0.5, Math.max(w, h) * 0.8);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+    bc.fillStyle = vg;
+    bc.fillRect(0, 0, w, h);
+  } catch (e) {
+    bgCanvas = null;
   }
+}
+
+function drawPlatformBg(bc) {
+  const g = bc.createLinearGradient(0, 0, 0, PLATFORM_H);
+  g.addColorStop(0, '#5b4632');
+  g.addColorStop(0.55, '#3b2a1c');
+  g.addColorStop(1, '#20150d');
+  bc.fillStyle = g;
+  bc.fillRect(0, 0, w, PLATFORM_H);
+  // 木板横缝
+  bc.strokeStyle = 'rgba(0,0,0,0.32)';
+  bc.lineWidth = 1.5;
+  bc.beginPath();
+  bc.moveTo(0, PLATFORM_H * 0.42); bc.lineTo(w, PLATFORM_H * 0.42);
+  bc.moveTo(0, PLATFORM_H * 0.72); bc.lineTo(w, PLATFORM_H * 0.72);
+  bc.stroke();
+  // 竖向板缝
+  const step = Math.max(36, w / 12);
+  bc.strokeStyle = 'rgba(0,0,0,0.22)';
+  bc.lineWidth = 1;
+  for (let x = step * 0.5; x < w; x += step) {
+    bc.beginPath();
+    bc.moveTo(x, 0); bc.lineTo(x + rand(-2, 2), PLATFORM_H * 0.42);
+    bc.stroke();
+    bc.beginPath();
+    bc.moveTo(x + step * 0.4, PLATFORM_H * 0.42); bc.lineTo(x + step * 0.4 + rand(-2, 2), PLATFORM_H * 0.72);
+    bc.stroke();
+  }
+  // 顶部亮边 / 底部暗边
+  bc.fillStyle = 'rgba(255,220,160,0.14)';
+  bc.fillRect(0, 0, w, 2);
+  bc.fillStyle = 'rgba(0,0,0,0.4)';
+  bc.fillRect(0, PLATFORM_H - 4, w, 4);
+  // 零星苔藓
+  for (let i = 0; i < Math.floor(w / 60); i++) {
+    bc.fillStyle = 'rgba(90,120,60,0.25)';
+    bc.beginPath();
+    bc.ellipse(rand(0, w), 3, rand(3, 8), rand(1.5, 3), 0, 0, TAU);
+    bc.fill();
+  }
+}
+
+function drawMineFrame(bc) {
+  // 两侧立柱
+  const postW = 16;
+  const postH = Math.min(84, Math.max(48, (h - PLATFORM_H) * 0.16));
+  for (const side of [0, 1]) {
+    const x = side === 0 ? 4 : w - 4 - postW;
+    const g = bc.createLinearGradient(x, 0, x + postW, 0);
+    g.addColorStop(0, '#2a1c11');
+    g.addColorStop(0.45, '#4a3120');
+    g.addColorStop(1, '#20140c');
+    bc.fillStyle = g;
+    bc.fillRect(x, PLATFORM_H - 2, postW, postH);
+    bc.strokeStyle = 'rgba(0,0,0,0.28)';
+    bc.lineWidth = 1;
+    bc.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const lx = x + 4 + k * 4.5;
+      bc.moveTo(lx, PLATFORM_H + 2);
+      bc.lineTo(lx + rand(-2, 2), PLATFORM_H + postH - 4);
+    }
+    bc.stroke();
+    bc.fillStyle = 'rgba(40,44,52,0.85)';
+    bc.fillRect(x - 1, PLATFORM_H + 8, postW + 2, 4);
+  }
+  // 横梁
+  const beamY = PLATFORM_H - 2, beamH = 10;
+  const bg2 = bc.createLinearGradient(0, beamY, 0, beamY + beamH);
+  bg2.addColorStop(0, '#5a3e27');
+  bg2.addColorStop(0.5, '#3c2818');
+  bg2.addColorStop(1, '#23160d');
+  bc.fillStyle = bg2;
+  bc.fillRect(0, beamY, w, beamH);
+  bc.strokeStyle = 'rgba(0,0,0,0.25)';
+  bc.lineWidth = 1;
+  for (let y = beamY + 3; y < beamY + 9; y += 2.5) {
+    bc.beginPath();
+    bc.moveTo(0, y); bc.lineTo(w, y);
+    bc.stroke();
+  }
+  // 斜撑
+  const reach = Math.min(w * 0.2, 110);
+  bc.strokeStyle = '#3a2616';
+  bc.lineWidth = 6;
+  bc.lineCap = 'round';
+  bc.beginPath();
+  bc.moveTo(22, PLATFORM_H + 48);
+  bc.lineTo(Math.max(30, reach), PLATFORM_H + 8);
+  bc.moveTo(w - 22, PLATFORM_H + 48);
+  bc.lineTo(w - Math.max(30, reach), PLATFORM_H + 8);
+  bc.stroke();
+}
+
+function drawMineLampBg(bc, lx, topY) {
+  const len = 16;
+  bc.strokeStyle = 'rgba(20,16,12,0.9)';
+  bc.lineWidth = 2;
+  bc.beginPath();
+  bc.moveTo(lx, topY);
+  bc.lineTo(lx, topY + len);
+  bc.stroke();
+  const ly = topY + len + 6;
+  const g = bc.createRadialGradient(lx, ly, 2, lx, ly, 54);
+  g.addColorStop(0, 'rgba(255,200,90,0.30)');
+  g.addColorStop(0.4, 'rgba(255,170,60,0.10)');
+  g.addColorStop(1, 'rgba(255,170,60,0)');
+  bc.fillStyle = g;
+  bc.beginPath();
+  bc.arc(lx, ly, 54, 0, TAU);
+  bc.fill();
+  bc.fillStyle = '#2b2a2a';
+  bc.beginPath();
+  bc.moveTo(lx - 8, ly - 4);
+  bc.lineTo(lx + 8, ly - 4);
+  bc.lineTo(lx + 5, ly - 9);
+  bc.lineTo(lx - 5, ly - 9);
+  bc.closePath();
+  bc.fill();
+  bc.fillStyle = '#ffe9a8';
+  bc.beginPath();
+  bc.arc(lx, ly, 4, 0, TAU);
+  bc.fill();
+  bc.fillStyle = 'rgba(255,255,220,0.9)';
+  bc.beginPath();
+  bc.arc(lx, ly, 1.8, 0, TAU);
+  bc.fill();
+}
+
+function drawCobwebBg(bc, x, y, sx, sy) {
+  const R = 32;
+  bc.save();
+  bc.translate(x, y);
+  bc.scale(sx, sy);
+  bc.strokeStyle = 'rgba(225,230,235,0.14)';
+  bc.lineWidth = 1;
+  for (let i = 1; i <= 4; i++) {
+    const a = i * 0.3;
+    bc.beginPath();
+    bc.moveTo(0, 0);
+    bc.lineTo(Math.cos(a) * R, Math.sin(a) * R);
+    bc.stroke();
+  }
+  for (let k = 1; k <= 3; k++) {
+    const rr = R * k / 3;
+    bc.beginPath();
+    bc.arc(0, 0, rr, 0.05, Math.PI / 2 - 0.05);
+    bc.stroke();
+  }
+  bc.restore();
 }
 
 /* =========================================================
@@ -797,35 +1037,15 @@ function roundRectPath(x, y, ww, hh, r) {
 }
 
 function drawBackground() {
+  if (bgCanvas) {
+    ctx.drawImage(bgCanvas, 0, 0, w, h);
+    return;
+  }
   const bg = ctx.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0, '#2c2118');
-  bg.addColorStop(0.5, '#1d1610');
   bg.addColorStop(1, '#0d0a08');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
-
-  const glow = ctx.createRadialGradient(w / 2, ORIGIN.y, 10, w / 2, ORIGIN.y, Math.max(w, h) * 0.9);
-  glow.addColorStop(0, 'rgba(255,170,60,0.10)');
-  glow.addColorStop(1, 'rgba(255,170,60,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-
-  for (let i = 0; i < bgDots.length; i++) {
-    const d = bgDots[i];
-    ctx.fillStyle = d.c;
-    ctx.fillRect(d.x, d.y, d.s, d.s);
-  }
-
-  const pg = ctx.createLinearGradient(0, 0, 0, PLATFORM_H);
-  pg.addColorStop(0, '#4d3b2a');
-  pg.addColorStop(0.8, '#332519');
-  pg.addColorStop(1, '#1b130d');
-  ctx.fillStyle = pg;
-  ctx.fillRect(0, 0, w, PLATFORM_H);
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.fillRect(0, PLATFORM_H - 3, w, 3);
-  ctx.fillStyle = 'rgba(255,220,160,0.07)';
-  ctx.fillRect(0, 0, w, 2);
 }
 
 function drawRockShape(r, big) {
@@ -1165,76 +1385,44 @@ function drawItem(it) {
 }
 
 function drawMiner() {
-  const x = ORIGIN.x, base = PLATFORM_H - 2;
+  const base = PLATFORM_H - 2;
   ctx.save();
-  ctx.translate(x, base);
-  // 影子
+  // 脚底影子
   ctx.fillStyle = 'rgba(0,0,0,.35)';
   ctx.beginPath();
-  ctx.ellipse(0, 2, 20, 4, 0, 0, TAU);
+  ctx.ellipse(ORIGIN.x, base, 15, 4, 0, 0, TAU);
   ctx.fill();
-  // 腿
-  ctx.strokeStyle = '#2e3f5c';
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-4, -12); ctx.lineTo(-5, -1);
-  ctx.moveTo(4, -12); ctx.lineTo(5, -1);
-  ctx.stroke();
-  // 靴子
-  ctx.fillStyle = '#1c2536';
-  roundRectPath(-9, -3, 7, 4, 2); ctx.fill();
-  roundRectPath(2, -3, 7, 4, 2); ctx.fill();
-  // 身体
-  ctx.fillStyle = '#3b5b92';
-  roundRectPath(-8, -27, 16, 16, 5); ctx.fill();
-  ctx.fillStyle = '#2b446d';
-  ctx.fillRect(-5, -26, 3, 15);
-  ctx.fillRect(2, -26, 3, 15);
-  // 手臂
-  ctx.strokeStyle = '#3b5b92';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(-7, -22); ctx.lineTo(-12, -12);
-  ctx.moveTo(7, -22); ctx.lineTo(12, -12);
-  ctx.stroke();
-  ctx.fillStyle = '#f0c39a';
-  ctx.beginPath();
-  ctx.arc(-12, -11, 2.6, 0, TAU);
-  ctx.arc(12, -11, 2.6, 0, TAU);
-  ctx.fill();
-  // 头
-  ctx.fillStyle = '#f0c39a';
-  ctx.beginPath();
-  ctx.arc(0, -35, 7.5, 0, TAU);
-  ctx.fill();
-  // 胡子
-  ctx.fillStyle = '#7a5a3a';
-  ctx.beginPath();
-  ctx.ellipse(0, -30, 4.5, 3.2, 0, 0, TAU);
-  ctx.fill();
-  // 眼睛
-  ctx.fillStyle = '#2a2a2a';
-  ctx.beginPath();
-  ctx.arc(2.5, -36.5, 1.3, 0, TAU);
-  ctx.arc(-2.5, -36.5, 1.3, 0, TAU);
-  ctx.fill();
-  // 安全帽
-  ctx.fillStyle = '#f5b301';
-  ctx.beginPath();
-  ctx.arc(0, -40, 8.5, Math.PI, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillRect(-10.5, -40.5, 21, 3.5);
-  // 矿灯
-  ctx.fillStyle = 'rgba(255,240,170,0.3)';
-  ctx.beginPath();
-  ctx.arc(0, -45, 6, 0, TAU);
-  ctx.fill();
-  ctx.fillStyle = '#fff6c8';
-  ctx.beginPath();
-  ctx.arc(0, -45, 2.6, 0, TAU);
-  ctx.fill();
+  if (minerImg && minerImg.complete && minerImg.naturalWidth > 0) {
+    const mh = 48;
+    const mw = mh * minerImg.naturalWidth / minerImg.naturalHeight;
+    ctx.drawImage(minerImg, ORIGIN.x - mw / 2, base - mh + 1, mw, mh);
+  } else {
+    // 图片没加载出来时的简笔奶蛙
+    ctx.translate(ORIGIN.x, base);
+    ctx.fillStyle = '#f4c62e';
+    ctx.beginPath();
+    ctx.ellipse(0, -22, 15, 22, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#f3e0a2';
+    ctx.beginPath();
+    ctx.ellipse(0, -15, 9, 11, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#cfe6b0';
+    ctx.beginPath();
+    ctx.arc(-5, -37, 4.4, 0, TAU);
+    ctx.arc(5, -36, 4.4, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(-5, -37, 2, 0, TAU);
+    ctx.arc(5, -36, 2, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#8a7a68';
+    ctx.beginPath();
+    ctx.ellipse(-8, -1, 6, 3, 0, 0, TAU);
+    ctx.ellipse(8, -1, 6, 3, 0, 0, TAU);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
