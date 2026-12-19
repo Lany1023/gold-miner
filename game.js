@@ -47,11 +47,38 @@ const LOOT = {
   bag:        { name: '神秘袋',          baseValue: 0,   weight: 1.1, r: 17, depth: [0.12, 0.95], randomValue: true },
   fossil:     { name: '化石',            baseValue: 110, weight: 2.4, r: 22, depth: [0.28, 0.98] },
   crown:      { name: '王冠',            baseValue: 480, weight: 1.8, r: 20, depth: [0.42, 0.98] },
+  sock:       { name: '奶洋的臭袜',      baseValue: 1,   weight: 0.45, r: 15, depth: [0.08, 0.90] },
 };
 const UNLOCK = {
   pebble: 1, goldS: 1, rock: 2, goldL: 3, mouse: 4, diamond: 5, chest: 6,
-  mouseCarry: 7, tnt: 8, bag: 9, fossil: 10, crown: 12,
+  mouseCarry: 7, tnt: 8, bag: 9, fossil: 10, crown: 12, sock: 2,
 };
+
+/* ---------- 图鉴 ---------- */
+const CODEX_LIST = ['pebble', 'rock', 'goldS', 'goldL', 'diamond', 'mouse', 'mouseCarry', 'chest', 'tnt', 'bag', 'fossil', 'crown', 'sock'];
+const CODEX_DESC = {
+  pebble: '又沉又不值钱，尽量避开',
+  rock: '大块头，拉起来特别慢',
+  goldS: '稳定的收入来源',
+  goldL: '沉甸甸的大金块，值不少钱',
+  diamond: '又轻又值钱，见到就别放过',
+  mouse: '会左右乱窜，抓到了有惊喜',
+  mouseCarry: '叼着宝石的老鼠，抓它连宝石一起赚',
+  chest: '打开才知道价值，沉甸甸的惊喜',
+  tnt: '拉上来会爆炸！扣金币还扣时间',
+  bag: '价值完全随机，就像开盲盒',
+  fossil: '稀有的古代化石，收藏家很喜欢',
+  crown: '华丽的王冠，价值不菲',
+  sock: '奶洋的臭袜。拉上来后 10 秒内回收速度 +50%',
+};
+function codexValue(type) {
+  if (type === 'sock') return '价值 1 金币';
+  if (type === 'bag') return '随机 30 ~ 330 金币';
+  if (type === 'chest') return '随机 180 ~ 340 金币';
+  if (type === 'mouseCarry') return '45 金币 + 叼着的宝石';
+  if (type === 'tnt') return '危险物品';
+  return `基础价值 ${LOOT[type].baseValue} 金币`;
+}
 
 /* ---------- 天赋定义 ---------- */
 const TALENT_DEFS = [
@@ -99,7 +126,7 @@ const CONSUMABLES = {
 function defaultState() {
   return {
     started: false, level: 1, coins: 0, talentPoints: 0,
-    talents: {}, upgrades: {}, items: {}, best: 0, sound: true,
+    talents: {}, upgrades: {}, items: {}, best: 0, sound: true, discovered: {},
   };
 }
 function loadState() {
@@ -117,6 +144,7 @@ function loadState() {
       talents: (s.talents && typeof s.talents === 'object') ? { ...s.talents } : {},
       upgrades: (s.upgrades && typeof s.upgrades === 'object') ? { ...s.upgrades } : {},
       items: (s.items && typeof s.items === 'object') ? { ...s.items } : {},
+      discovered: (s.discovered && typeof s.discovered === 'object') ? { ...s.discovered } : {},
       best: Math.max(0, Math.floor(Number(s.best) || 0)),
       sound: s.sound !== false,
     };
@@ -128,7 +156,7 @@ function saveState() {
       started: state.started, level: state.level, coins: state.coins,
       talentPoints: state.talentPoints, talents: state.talents,
       upgrades: state.upgrades, items: state.items, best: state.best,
-      sound: state.sound,
+      discovered: state.discovered, sound: state.sound,
     }));
   } catch (e) { /* ignore */ }
 }
@@ -222,7 +250,7 @@ const overlay = $('#overlay');
 const hud = $('#hud');
 const gameWrap = $('#gameWrap');
 const canvas = $('#cv');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
 const elHLevel = $('#hLevel');
 const elHTime = $('#hTime');
 const elTimeWrap = $('#hTimeWrap');
@@ -249,6 +277,7 @@ let floats = [];
 let particles = [];
 let mods = calcMods();
 let active = { shield: false, lucky: false };
+let sockBuff = 0;              // 奶洋的臭袜 buff 剩余秒数
 let levelActive = false;
 let ending = false;
 let hook = { angle: 0, dir: 1, length: SWING_MIN_LEN, state: 'swing', caught: null };
@@ -322,7 +351,8 @@ function makeItem(type, modsRef, scale, lvlMul) {
     base = 45 + LOOT[carryType].baseValue;
   }
   const danger = !!def.danger;
-  const value = danger ? 0 : Math.round(base * modsRef.valueMul * lvlMul);
+  // 奶洋的臭袜固定价值 1 金币，不受财运/关卡缩放影响
+  const value = danger ? 0 : (type === 'sock' ? 1 : Math.round(base * modsRef.valueMul * lvlMul));
   return {
     id: nextItemId++,
     type,
@@ -363,6 +393,8 @@ function buildLevel(level, modsRef) {
   if (level >= 9 && R() < 0.8) addN('bag', 1 + (R() < 0.4 ? 1 : 0));
   if (level >= 10 && R() < 0.78) addN('fossil', 1 + (level >= 20 ? 1 : 0));
   if (level >= 12 && R() < 0.65) addN('crown', 1 + (level >= 22 ? 1 : 0));
+  // 奶洋的臭袜：随机彩蛋，不是每关都有
+  if (level >= 2 && R() < 0.3) addN('sock', 1);
 
   // 保证地下总价值足够（避免脸黑导致无法达标）
   const need = goalFor(level) * 1.9;
@@ -458,6 +490,7 @@ function startLevel(level) {
   timeLeft = BASE_TIME + mods.timeBonus;
   collected = 0;
   ending = false;
+  sockBuff = 0;
   shake = 0;
   floats = [];
   particles = [];
@@ -536,9 +569,20 @@ function grab(it) {
   if (it.type === 'tnt') addFloat(tip.x, tip.y, '危险！', '#ff8a8a', 15);
 }
 
+function discover(type) {
+  if (!state.discovered || typeof state.discovered !== 'object') state.discovered = {};
+  if (state.discovered[type]) return false;
+  state.discovered[type] = true;
+  saveState();
+  return true;
+}
+
 function settle(it) {
   it.caught = false;
   it.taken = true;
+  if (discover(it.type)) {
+    addFloat(ORIGIN.x + rand(-30, 30), ORIGIN.y + 58, `📖 新图鉴：${it.name}`, '#9ad7ff', 14);
+  }
   if (it.type === 'tnt') {
     const lv = mods.sapperLv;
     if (active.shield) {
@@ -564,16 +608,25 @@ function settle(it) {
     return;
   }
   let val = it.value;
+  const isSock = it.type === 'sock';
   let double = false;
-  if (mods.luckyChance > 0 && Math.random() < mods.luckyChance) { val *= 2; double = true; }
+  if (!isSock && mods.luckyChance > 0 && Math.random() < mods.luckyChance) { val *= 2; double = true; }
   collected += val;
-  addFloat(ORIGIN.x + rand(-26, 26), ORIGIN.y + 30, `+${fmt(val)}${double ? ' ✨双倍' : ''}`, double ? '#ffe27a' : '#ffd257', 17);
-  addBurst(ORIGIN.x, ORIGIN.y + 20, '#ffd257', 8);
-  sfx('coin');
+  if (isSock) {
+    sockBuff = 10;
+    addFloat(ORIGIN.x + rand(-26, 26), ORIGIN.y + 30, `+${fmt(val)} 🧦 回收速度 +50% · 10秒`, '#ffc6da', 16);
+    addBurst(ORIGIN.x, ORIGIN.y + 20, '#f2a9c4', 12);
+    sfx('power');
+  } else {
+    addFloat(ORIGIN.x + rand(-26, 26), ORIGIN.y + 30, `+${fmt(val)}${double ? ' ✨双倍' : ''}`, double ? '#ffe27a' : '#ffd257', 17);
+    addBurst(ORIGIN.x, ORIGIN.y + 20, '#ffd257', 8);
+    sfx('coin');
+  }
 }
 
 function update(dt) {
   if (!ending) timeLeft = Math.max(0, timeLeft - dt);
+  if (sockBuff > 0) sockBuff = Math.max(0, sockBuff - dt);
 
   // 老鼠移动
   for (const it of items) {
@@ -606,7 +659,8 @@ function update(dt) {
     }
   } else if (hook.state === 'retract') {
     const wt = hook.caught ? hook.caught.weight : 0;
-    const sp = RETRACT_SPEED * mods.retractMul / (1 + wt * mods.weightFactor);
+    const sockMul = sockBuff > 0 ? 1.5 : 1;
+    const sp = RETRACT_SPEED * mods.retractMul * sockMul / (1 + wt * mods.weightFactor);
     hook.length -= sp * dt;
     if (hook.length <= SWING_MIN_LEN) {
       hook.length = SWING_MIN_LEN;
@@ -1037,26 +1091,76 @@ function drawCrownShape(r) {
   ctx.fill();
 }
 
+function drawSockShape(r) {
+  ctx.save();
+  // 臭味线条
+  ctx.strokeStyle = 'rgba(150, 230, 140, 0.8)';
+  ctx.lineWidth = Math.max(1.2, r * 0.09);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const ox = -r * 0.3 + i * r * 0.28;
+    const off = Math.sin(now / 260 + i * 1.7) * r * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(ox + off, -r * 1.0);
+    ctx.quadraticCurveTo(ox + r * 0.16 + off, -r * 1.2, ox + off, -r * 1.4);
+    ctx.stroke();
+  }
+  // 袜筒 + 袜脚
+  ctx.fillStyle = '#f2a9c4';
+  roundRectPath(-r * 0.46, -r * 0.92, r * 0.58, r * 1.25, r * 0.12);
+  ctx.fill();
+  roundRectPath(-r * 0.46, r * 0.08, r * 1.28, r * 0.62, r * 0.22);
+  ctx.fill();
+  // 条纹
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-r * 0.46, -r * 0.64, r * 0.58, r * 0.16);
+  ctx.fillRect(-r * 0.46, -r * 0.36, r * 0.58, r * 0.16);
+  // 袜口
+  roundRectPath(-r * 0.5, -r * 1.02, r * 0.66, r * 0.2, r * 0.08);
+  ctx.fill();
+  // 袜尖和脚跟
+  ctx.fillStyle = '#d980a2';
+  ctx.beginPath();
+  ctx.ellipse(r * 0.72, r * 0.4, r * 0.22, r * 0.29, 0, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.38, r * 0.5, r * 0.2, r * 0.18, 0, 0, TAU);
+  ctx.fill();
+  // 高光
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.25, -r * 0.2, r * 0.08, r * 0.3, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawLootShape(type, r, carryType, dir) {
+  const d = dir === undefined ? 1 : dir;
+  switch (type) {
+    case 'pebble': drawRockShape(r, false); break;
+    case 'rock': drawRockShape(r, true); break;
+    case 'goldS':
+    case 'goldL': drawGoldShape(r); break;
+    case 'diamond': drawDiamondShape(r); break;
+    case 'mouse': drawMouseShape(r, null, d); break;
+    case 'mouseCarry': drawMouseShape(r, carryType || 'diamond', d); break;
+    case 'chest': drawChestShape(r); break;
+    case 'tnt': drawTntShape(r); break;
+    case 'bag': drawBagShape(r); break;
+    case 'fossil': drawFossilShape(r); break;
+    case 'crown': drawCrownShape(r); break;
+    case 'sock': drawSockShape(r); break;
+  }
+}
+
 function drawItem(it) {
   if (it.taken) return;
   ctx.save();
   ctx.translate(it.x, it.y);
   if (it.moving && !it.caught) ctx.translate(0, Math.sin(now / 280 + it.bob) * 1.2);
   if (it.caught) ctx.rotate(Math.sin(now / 45) * 0.06);
-  switch (it.type) {
-    case 'pebble': drawRockShape(it.r, false); break;
-    case 'rock': drawRockShape(it.r, true); break;
-    case 'goldS':
-    case 'goldL': drawGoldShape(it.r); break;
-    case 'diamond': drawDiamondShape(it.r); break;
-    case 'mouse': drawMouseShape(it.r, null, it.vx < 0 ? 1 : -1); break;
-    case 'mouseCarry': drawMouseShape(it.r, it.carryType, it.vx < 0 ? 1 : -1); break;
-    case 'chest': drawChestShape(it.r); break;
-    case 'tnt': drawTntShape(it.r); break;
-    case 'bag': drawBagShape(it.r); break;
-    case 'fossil': drawFossilShape(it.r); break;
-    case 'crown': drawCrownShape(it.r); break;
-  }
+  const dir = (it.type === 'mouse' || it.type === 'mouseCarry') ? (it.vx < 0 ? 1 : -1) : 1;
+  drawLootShape(it.type, it.r, it.carryType, dir);
   ctx.restore();
 }
 
@@ -1209,6 +1313,28 @@ function drawFloats() {
   ctx.globalAlpha = 1;
 }
 
+function drawSockBuff() {
+  if (sockBuff <= 0) return;
+  const txt = `🧦 回收速度+50% ${sockBuff.toFixed(1)}s`;
+  const bw = Math.min(w - 20, 180);
+  const bh = 28;
+  const bx = 10;
+  const by = ORIGIN.y + 8;
+  ctx.save();
+  ctx.font = 'bold 12px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = 'rgba(12, 20, 30, 0.82)';
+  roundRectPath(bx, by, bw, bh, 9);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(242, 169, 196, 0.7)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd9e6';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(txt, bx + 12, by + bh / 2 + 1);
+  ctx.restore();
+}
+
 function render() {
   if (!w || !h) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1225,6 +1351,7 @@ function render() {
   drawParticles();
   drawFloats();
   ctx.restore();
+  drawSockBuff();
 }
 
 /* =========================================================
@@ -1245,6 +1372,7 @@ function menuHtml() {
       ${hasSave ? `<button class="primary big" data-act="continue">▶ 继续游戏（第 ${state.level} 关）</button>` : ''}
       <button class="${hasSave ? 'ghost big' : 'primary big'}" data-act="start">${hasSave ? '🔄 重新开始' : '⛏ 开始游戏'}</button>
       <div class="btn-row" style="margin-top:2px">
+        <button class="ghost" data-act="codex">📖 图鉴</button>
         <button class="ghost" data-act="shop">🛒 商店</button>
         <button class="ghost" data-act="talents">🌳 天赋树</button>
         <button class="ghost" data-act="help">❓ 玩法</button>
@@ -1267,9 +1395,11 @@ function helpHtml() {
         <li>❓ 神秘袋：价值随机</li>
         <li>🦴 化石、👑 王冠：稀有宝物</li>
         <li>🧨 炸药桶：钩上来会爆炸，扣金币还扣时间！可以在它收回前用炸弹丢掉</li>
+        <li>🧦 奶洋的臭袜：只值 1 金币，但拉上来后 10 秒内回收速度 +50%，而且不是每关都有</li>
       </ul>
       <p><b>过关：</b>在限定时间内挖到目标金额。达标后可以继续挖，也可以点“收工”提前结算。时间到还没达标，本关收获不计入金币，可以重试。</p>
       <p><b>成长：</b>每过一关获得 1 点天赋点；挖到的金币可以在商店购买永久升级和关卡道具。战利品会随着关卡推进逐渐解锁更多种类。</p>
+      <p><b>图鉴：</b>在菜单打开“图鉴”，可以查看已经抓到过的战利品；还没获得的会显示成问号。</p>
       <p><b>操作：</b>点击 / 空格 / ↓ 发射 · B 炸弹 · T 沙漏 · P 或 Esc 暂停</p>
       <div class="btn-row"><button class="ghost" data-act="back">返回</button></div>
     </div>
@@ -1323,6 +1453,61 @@ function pauseHtml() {
       <button class="ghost" data-act="giveup">放弃本关，返回菜单</button>
     </div>
   </div>`;
+}
+
+function codexHtml() {
+  const total = CODEX_LIST.length;
+  const found = CODEX_LIST.filter((t) => state.discovered && state.discovered[t]).length;
+  let cards = '';
+  for (const t of CODEX_LIST) {
+    const has = !!(state.discovered && state.discovered[t]);
+    if (has) {
+      cards += `<div class="cx-card found">
+        <canvas class="cx-icon" data-type="${t}" width="64" height="64"></canvas>
+        <div class="cx-name">${LOOT[t].name}</div>
+        <div class="cx-val">${codexValue(t)}</div>
+        <div class="cx-desc">${CODEX_DESC[t] || ''}</div>
+      </div>`;
+    } else {
+      cards += `<div class="cx-card locked">
+        <div class="cx-q">?</div>
+        <div class="cx-name">？？？</div>
+        <div class="cx-desc">还没有抓到过</div>
+      </div>`;
+    }
+  }
+  return `<div class="panel wide">
+    <div class="panel-head"><h2>📖 战利品图鉴</h2><div class="tp">已收集 <b>${found}</b> / ${total}</div></div>
+    <p class="cx-hint">把战利品拉回地面就算“获得”，会记录在这里；问号是还没见过的战利品。</p>
+    <div class="codex-grid">${cards}</div>
+    <div class="btn-row"><button class="ghost" data-act="back">返回</button></div>
+  </div>`;
+}
+
+function drawCodexIcons() {
+  if (typeof overlay.querySelectorAll !== 'function') return;
+  const nodes = overlay.querySelectorAll('canvas.cx-icon');
+  for (const cv of nodes) {
+    const type = cv.dataset.type;
+    if (!LOOT[type]) continue;
+    const size = 64;
+    const ratio = Math.min(3, window.devicePixelRatio || 1);
+    cv.width = Math.round(size * ratio);
+    cv.height = Math.round(size * ratio);
+    cv.style.width = size + 'px';
+    cv.style.height = size + 'px';
+    const c2 = cv.getContext('2d');
+    if (!c2) continue;
+    c2.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c2.clearRect(0, 0, size, size);
+    const oldCtx = ctx;
+    ctx = c2;
+    c2.save();
+    c2.translate(size / 2, size / 2 + 1);
+    drawLootShape(type, 20, type === 'mouseCarry' ? 'diamond' : null, 1);
+    c2.restore();
+    ctx = oldCtx;
+  }
 }
 
 function shopHtml() {
@@ -1423,10 +1608,12 @@ function renderPanel() {
   else if (ui === 'talents') overlay.innerHTML = talentsHtml();
   else if (ui === 'help') overlay.innerHTML = helpHtml();
   else if (ui === 'pause') overlay.innerHTML = pauseHtml();
+  else if (ui === 'codex') overlay.innerHTML = codexHtml();
 
   const showHud = ui === 'game' || ui === 'pause';
   hud.hidden = !showHud;
   document.body.classList.toggle('ingame', showHud);
+  if (ui === 'codex') drawCodexIcons();
 }
 
 function showPanel(name) {
@@ -1450,6 +1637,7 @@ function onAction(act, arg) {
       break;
     }
     case 'continue': startLevel(state.level); break;
+    case 'codex': prevPanel = ui; showPanel('codex'); break;
     case 'shop': prevPanel = ui; showPanel('shop'); break;
     case 'talents': prevPanel = ui; showPanel('talents'); break;
     case 'help': prevPanel = ui === 'help' ? 'menu' : ui; showPanel('help'); break;
