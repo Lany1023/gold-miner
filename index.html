@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d1420">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>黄金矿工 · 淘金之路</title>
+<style>
+[hidden]{display:none !important;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1018;color:#e8eef7;font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;user-select:none;-webkit-user-select:none;}
+button{font-family:inherit;font-size:15px;font-weight:700;border:none;border-radius:10px;padding:11px 16px;cursor:pointer;color:#33230a;background:linear-gradient(180deg,#ffe07a,#f5b02b);box-shadow:0 2px 0 #b97c12;transition:transform .06s ease,filter .15s ease;touch-action:manipulation;}
+button:active:not(:disabled){transform:translateY(1px);box-shadow:0 1px 0 #b97c12;}
+button:disabled{opacity:.38;filter:grayscale(.6);box-shadow:none;cursor:default;}
+button.ghost{background:rgba(255,255,255,.07);color:#dfe8f5;box-shadow:none;border:1px solid rgba(255,255,255,.12);}
+button.ghost:active:not(:disabled){background:rgba(255,255,255,.12);transform:translateY(1px);}
+button.primary{background:linear-gradient(180deg,#ffd45c,#f7b32b);}
+button.big{font-size:17px;padding:14px 16px;}
+
+#app{height:100vh;height:100dvh;display:flex;flex-direction:column;background:#0b1018;}
+#hud{flex:none;display:flex;flex-direction:column;gap:5px;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top));background:#101926;border-bottom:1px solid #223044;}
+.hud-row{display:flex;align-items:center;gap:10px;font-size:13px;min-height:30px;}
+.hud-item{white-space:nowrap;color:#cfd9e8;}
+.hud-item b{color:#ffd257;font-size:15px;}
+.hud-item.low b{color:#ff6b6b;}
+.hud-btns{margin-left:auto;display:flex;gap:6px;align-items:center;}
+.hud-btns button{padding:6px 10px;font-size:13px;border-radius:8px;box-shadow:none;min-height:32px;}
+.progress-row{display:flex;align-items:center;gap:8px;font-size:12px;color:#8fa0b8;}
+.progress-row .bar{flex:1;height:9px;border-radius:5px;background:#0a111b;border:1px solid #223044;overflow:hidden;}
+#hBar{height:100%;width:0%;border-radius:4px;background:linear-gradient(90deg,#f0a41c,#ffd76a);transition:width .12s linear;}
+#hBar.done{background:linear-gradient(90deg,#34b86a,#8df0a9);}
+#hProg{white-space:nowrap;color:#cfd9e8;}
+#hProg.ok{color:#8df0a9;}
+
+#gameWrap{position:relative;flex:1;min-height:0;overflow:hidden;background:#15100b;}
+#cv{display:block;width:100%;height:100%;touch-action:none;cursor:pointer;}
+#toolbar{position:absolute;left:0;right:0;bottom:calc(10px + env(safe-area-inset-bottom));display:none;justify-content:center;gap:10px;pointer-events:none;padding:0 12px;z-index:5;}
+body.ingame #toolbar{display:flex;}
+#toolbar button{pointer-events:auto;background:rgba(16,24,36,.82);color:#e8eef7;border:1px solid rgba(255,255,255,.18);box-shadow:none;font-size:13px;padding:9px 13px;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}
+#toolbar button:disabled{opacity:.32;}
+#toolbar button:active:not(:disabled){background:rgba(40,58,86,.92);}
+
+#overlay{position:fixed;inset:0;z-index:50;display:none;padding:calc(14px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;overflow-x:hidden;background:radial-gradient(120% 90% at 50% 0%,#16233a 0%,#0c121c 55%,#080b11 100%);}
+#overlay.show{display:block;}
+#overlay.center.show{display:flex;align-items:center;justify-content:center;}
+#overlay.transparent{background:rgba(6,10,16,.78);}
+.panel{width:100%;max-width:700px;margin:0 auto;padding:20px 18px;border-radius:18px;background:linear-gradient(180deg,#1a2536,#141c2a);border:1px solid #2b3a50;box-shadow:0 20px 60px rgba(0,0,0,.55);max-height:calc(100dvh - 40px);overflow-y:auto;}
+#overlay.center .panel{margin:auto;}
+.panel.wide{max-width:880px;}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}
+.panel-head h2{margin:0;font-size:20px;color:#ffe08a;}
+.coins,.tp{font-size:14px;color:#cfd9e8;white-space:nowrap;}
+.coins b,.tp b{color:#ffd257;}
+
+.logo{font-size:52px;text-align:center;line-height:1;filter:drop-shadow(0 4px 10px rgba(255,180,40,.35));}
+.menu h1{text-align:center;margin:6px 0 2px;font-size:32px;letter-spacing:2px;color:#ffd867;text-shadow:0 2px 0 #6b3f00,0 0 26px rgba(255,200,80,.3);}
+.menu .sub{text-align:center;color:#93a2b8;margin:0 0 14px;font-size:13px;letter-spacing:2px;}
+.stats{display:flex;justify-content:center;gap:8px;margin:0 0 16px;flex-wrap:wrap;}
+.stats>div{background:rgba(0,0,0,.25);border:1px solid #2a3648;border-radius:10px;padding:8px 12px;min-width:92px;text-align:center;font-size:11px;color:#93a2b8;}
+.stats b{display:block;margin-top:3px;font-size:15px;color:#ffd257;}
+.btn-col{display:flex;flex-direction:column;gap:10px;}
+.btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;}
+.btn-row>button{flex:1;min-width:110px;}
+
+.shop-sec{font-size:12px;color:#8fa0b8;margin:16px 4px 8px;letter-spacing:1px;font-weight:700;}
+.shop-item{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid #27364c;border-radius:12px;background:#131c2a;margin-bottom:8px;}
+.si-info{flex:1;min-width:0;}
+.si-name{font-weight:700;font-size:15px;}
+.si-name .lv{font-weight:400;font-size:12px;color:#9fb0c8;margin-left:4px;}
+.si-desc{font-size:12px;color:#8fa0b8;margin-top:3px;line-height:1.45;}
+.shop-item button{flex:none;padding:9px 12px;font-size:13px;min-width:86px;}
+
+.talent-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+.tcol h3{margin:0 0 8px;font-size:14px;color:#ffe08a;text-align:center;letter-spacing:1px;}
+.tcard{border:1px solid #27364c;border-radius:12px;padding:10px;background:#131c2a;margin-bottom:8px;}
+.tcard.locked{opacity:.58;}
+.tname{font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.tname .lv{font-weight:400;font-size:11px;color:#9fb0c8;white-space:nowrap;}
+.tcur{font-size:12px;color:#dfe8f5;margin-top:5px;line-height:1.4;}
+.tnext{font-size:11px;color:#8fa0b8;margin-top:3px;line-height:1.4;}
+.pips{letter-spacing:2px;color:#ffd257;font-size:12px;margin-top:5px;}
+.treq{font-size:11px;color:#ffb86b;margin-top:4px;}
+.tcard button{width:100%;margin-top:8px;font-size:12px;padding:8px;}
+.tfoot{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;}
+.tfoot>button{flex:1;min-width:130px;}
+
+.rtitle{font-size:22px;font-weight:800;text-align:center;color:#ffe08a;margin:4px 0 8px;}
+.rtitle.bad{color:#ff9a9a;}
+.rbig{font-size:34px;font-weight:900;text-align:center;color:#ffd257;margin:4px 0 12px;text-shadow:0 2px 0 #6b3f00;}
+.rrow{display:flex;justify-content:space-between;gap:10px;padding:8px 4px;border-bottom:1px dashed #24324a;font-size:14px;color:#b9c6d8;}
+.rrow b{color:#ffe08a;}
+.hint{font-size:13px;color:#9fb0c8;line-height:1.6;text-align:center;margin:10px 0 0;}
+.pause-time{text-align:center;color:#9fb0c8;font-size:14px;margin:0 0 14px;}
+
+.help-body{font-size:13.5px;line-height:1.75;color:#cfd9e8;}
+.help-body p{margin:8px 0;}
+.help-body ul{margin:6px 0;padding-left:20px;}
+.help-body li{margin:4px 0;}
+.help-body b{color:#ffe08a;}
+
+@media (max-width:640px){
+  .talent-cols{grid-template-columns:1fr;}
+  .panel{padding:16px 14px;border-radius:16px;}
+  .hud-row{gap:7px;font-size:12px;}
+  .hud-item b{font-size:14px;}
+  .menu h1{font-size:27px;}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="hud" hidden>
+    <div class="hud-row">
+      <div class="hud-item">第 <b id="hLevel">1</b> 关</div>
+      <div class="hud-item" id="hTimeWrap">⏱ <b id="hTime">60</b>s</div>
+      <div class="hud-item">🪙 <b id="hCoins">0</b></div>
+      <div class="hud-btns">
+        <button id="btnSound" title="音效">🔊</button>
+        <button id="btnPause" title="暂停">⏸</button>
+        <button id="btnFinish" class="ghost" hidden>收工</button>
+      </div>
+    </div>
+    <div class="progress-row">
+      <span>目标</span>
+      <div class="bar"><div id="hBar"></div></div>
+      <span id="hProg">0 / 0</span>
+    </div>
+  </header>
+  <main id="gameWrap">
+    <canvas id="cv"></canvas>
+    <div id="toolbar">
+      <button id="btnBomb" disabled>💣 炸弹 ×<span id="nBomb">0</span></button>
+      <button id="btnHour" disabled>⏳ 沙漏 ×<span id="nHour">0</span></button>
+    </div>
+  </main>
+</div>
+<div id="overlay" class="overlay center show"></div>
+<script src="game.js"></script>
+</body>
+</html>
